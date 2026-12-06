@@ -77,8 +77,34 @@ jobs:
             echo "::notice::Dockerfile ещё нет — деплой пропущен"
           fi
 
+      # Режим задаёт вызывающий репозиторий. Host нужен, например, когда
+      # реестр пакетов доступен серверу только по IPv6, а Docker bridge — IPv4.
+      # Переключаются обе сети: контейнера BuildKit и команд RUN сборки.
+      - name: Select build network
+        id: network
+        if: steps.detect.outputs.found == 'true'
+        env:
+          CI_BUILD_NETWORK: ${{ vars.CI_BUILD_NETWORK }}
+        run: |
+          case "${CI_BUILD_NETWORK:-default}" in
+            default)
+              echo "network=default" >> "$GITHUB_OUTPUT"
+              ;;
+            host)
+              echo "network=host" >> "$GITHUB_OUTPUT"
+              echo "driver-opts=network=host" >> "$GITHUB_OUTPUT"
+              echo "allow=network.host" >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              echo "::error::CI_BUILD_NETWORK должен быть default или host"
+              exit 1
+              ;;
+          esac
+
       - uses: docker/setup-buildx-action@v3
         if: steps.detect.outputs.found == 'true'
+        with:
+          driver-opts: ${{ steps.network.outputs.driver-opts }}
 
       - uses: docker/login-action@v3
         if: steps.detect.outputs.found == 'true'
@@ -94,6 +120,8 @@ jobs:
           context: .
           file: ${{ inputs.dockerfile }}
           build-args: ${{ inputs.build-args }}
+          network: ${{ steps.network.outputs.network }}
+          allow: ${{ steps.network.outputs.allow }}
           push: true
           tags: |
             ${{ vars.REGISTRY }}/${{ inputs.image-name }}:${{ github.sha }}
